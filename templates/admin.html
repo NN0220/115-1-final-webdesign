@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>管理後台 - 哈巴姆特狗</title>
+        <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
+        <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+    </head>
+    <body>
+        <nav class="navbar navbar-dark bg-dark">
+            <div class="container">
+                <a class="navbar-brand" href="{{ url_for('home') }}">哈巴姆特狗管理後台</a>
+                <div class="navbar-nav flex-row gap-3">
+                    <a class="nav-link" href="{{ url_for('post_list') }}">前台文章</a>
+                    <form method="post" action="{{ url_for('logout') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                        <button class="nav-link btn btn-link" type="submit">登出</button>
+                    </form>
+                </div>
+            </div>
+        </nav>
+        <main class="container py-5">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+            {% endwith %}
+            <h1 class="h2 mb-4">網站總覽</h1>
+            <div class="row g-3 mb-5">
+                {% for label, key in [('會員', 'total_users'), ('文章', 'total_posts'), ('留言', 'total_comments'), ('劇情畫面', 'total_story_nodes')] %}
+                <div class="col-6 col-lg-3">
+                    <div class="card text-center h-100">
+                        <div class="card-body">
+                            <div class="text-muted">{{ label }}</div>
+                            <div class="display-6">{{ stats[key] }}</div>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+
+            <section class="mb-5">
+                <h2 class="h4">會員管理</h2>
+                <div class="table-responsive">
+                    <table class="table table-striped align-middle">
+                        <thead><tr><th>帳號</th><th>角色</th><th>狀態</th><th>加入時間</th><th>操作</th></tr></thead>
+                        <tbody>
+                            {% for user in users %}
+                            <tr>
+                                <td>{{ user.username }}</td>
+                                <td>{{ user.role }}</td>
+                                <td>{{ user.status }}</td>
+                                <td>{{ user.created_at }}</td>
+                                <td>
+                                    {% if user.id != current_user.id %}
+                                    <form method="post" action="{{ url_for('change_user_status', user_id=user.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                                        <input type="hidden" name="status" value="{{ 'banned' if user.status == 'active' else 'active' }}" />
+                                        <button class="btn btn-sm btn-outline-secondary" type="submit">
+                                            {{ '停權' if user.status == 'active' else '恢復' }}
+                                        </button>
+                                    </form>
+                                    {% else %}<span class="text-muted">目前帳號</span>{% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="5">沒有會員資料。</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="mb-5">
+                <h2 class="h4">文章管理</h2>
+                <div class="table-responsive">
+                    <table class="table table-striped align-middle">
+                        <thead><tr><th>標題</th><th>作者</th><th>狀態</th><th>時間</th><th>操作</th></tr></thead>
+                        <tbody>
+                            {% for post in posts %}
+                            <tr>
+                                <td><a href="{{ url_for('post_detail', post_id=post.id) }}">{{ post.title }}</a></td>
+                                <td>{{ post.author_name }}</td>
+                                <td>{{ post.status }}</td>
+                                <td>{{ post.created_at }}</td>
+                                <td class="d-flex gap-2">
+                                    <form method="post" action="{{ url_for('change_post_status', post_id=post.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                                        <input type="hidden" name="status" value="{{ 'hidden' if post.status == 'published' else 'published' }}" />
+                                        <button class="btn btn-sm btn-outline-secondary" type="submit">
+                                            {{ '隱藏' if post.status == 'published' else '公開' }}
+                                        </button>
+                                    </form>
+                                    <form method="post" action="{{ url_for('remove_post', post_id=post.id) }}"
+                                          onsubmit="return confirm('確定刪除這篇文章及其留言？');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                                        <button class="btn btn-sm btn-outline-danger" type="submit">刪除</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="5">沒有文章資料。</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section>
+                <h2 class="h4">留言巡查</h2>
+                <div class="table-responsive">
+                    <table class="table table-striped align-middle">
+                        <thead><tr><th>留言</th><th>留言者</th><th>文章</th><th>時間</th><th>操作</th></tr></thead>
+                        <tbody>
+                            {% for comment in comments %}
+                            <tr>
+                                <td>{{ comment.content }}</td>
+                                <td>{{ comment.commenter_name }}</td>
+                                <td>{{ comment.post_title }}</td>
+                                <td>{{ comment.created_at }}</td>
+                                <td>
+                                    <form method="post" action="{{ url_for('remove_comment', comment_id=comment.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                                        <button class="btn btn-sm btn-outline-danger" type="submit">刪除</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="5">沒有留言資料。</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+    </body>
+</html>

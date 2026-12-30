@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>新增文章 - 哈巴姆特狗</title>
+        <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
+        <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+    </head>
+    <body>
+        <nav class="navbar navbar-dark bg-dark">
+            <div class="container">
+                <a class="navbar-brand" href="{{ url_for('home') }}">哈巴姆特狗</a>
+                <a class="nav-link" href="{{ url_for('post_list') }}">返回文章列表</a>
+            </div>
+        </nav>
+        <main class="container py-5" style="max-width: 800px">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+            {% endwith %}
+            <h1 class="h2 mb-4">發布文章</h1>
+            <form method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <div class="mb-3">
+                    <label class="form-label" for="title">標題</label>
+                    <input class="form-control" id="title" name="title" maxlength="200" required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="content">文章內容</label>
+                    <textarea class="form-control" id="content" name="content" rows="8"></textarea>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="tags">標籤</label>
+                    <input class="form-control" id="tags" name="tags"
+                           placeholder="以逗號分隔，例如：生活, 分享" />
+                    <div class="form-text">標籤請用半形逗號分隔。</div>
+                </div>
+                <fieldset class="border rounded p-3 mb-3">
+                    <legend class="float-none w-auto px-2 fs-6">圖片或 GIF（選填）</legend>
+                    <div class="mb-3">
+                        <label class="form-label" for="media_url">圖片網址或網站內路徑</label>
+                        <input class="form-control" id="media_url" name="media_url"
+                               placeholder="https://... 或 /static/..." />
+                    </div>
+                    <div>
+                        <label class="form-label" for="caption">圖片說明</label>
+                        <input class="form-control" id="caption" name="caption" />
+                    </div>
+                </fieldset>
+                <button class="btn btn-primary" type="submit">發布文章</button>
+                <a class="btn btn-outline-secondary" href="{{ url_for('post_list') }}">取消</a>
+            </form>
+        </main>
+    </body>
+</html>

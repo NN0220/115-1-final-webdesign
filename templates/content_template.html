@@ -137,28 +137,43 @@
                         </header>
 
                         {% if post.current_node %}
-                        <section class="mb-4">
-                            <figure class="mb-3">
-                                <img class="img-fluid rounded"
+                        <section id="interactive-story-box"
+                                 class="mb-4 p-3 border rounded bg-light"
+                                 data-post-id="{{ post.id }}"
+                                 data-root-node-id="{{ post.root_node_id }}">
+                            <figure class="mb-3 text-center">
+                                <img id="story-media"
+                                     class="img-fluid rounded"
                                      src="{{ post.current_node.media_url }}"
                                      alt="{{ post.current_node.caption or post.title }}"
                                      onerror="this.onerror=null;this.src='{{ url_for('static', filename='placeholder_black.png') }}';" />
                             </figure>
-                            {% if post.current_node.caption %}
-                            <p class="text-muted">{{ post.current_node.caption }}</p>
-                            {% endif %}
-                            {% if post.current_node.choices %}
-                            <div class="d-flex flex-wrap gap-2" aria-label="劇情選項">
-                                {% for choice in post.current_node.choices %}
-                                <a class="btn btn-primary"
-                                   href="{{ url_for('post_detail', post_id=post.id, node_id=choice.to_node_id) }}">
-                                    {{ choice.button_text }}
+                            <p id="story-caption"
+                               class="text-muted {% if not post.current_node.caption %}d-none{% endif %}">
+                                {{ post.current_node.caption }}
+                            </p>
+
+                            <div id="story-controls" class="d-flex flex-wrap align-items-center gap-2" aria-label="劇情選項">
+                                {% if post.current_node.choices %}
+                                    {% for choice in post.current_node.choices %}
+                                    <a class="btn btn-primary story-choice-btn"
+                                       data-to-node-id="{{ choice.to_node_id }}"
+                                       href="{{ url_for('post_detail', post_id=post.id, node_id=choice.to_node_id) }}">
+                                        {{ choice.button_text }}
+                                    </a>
+                                    {% endfor %}
+                                {% elif post.current_node.is_ending and post.current_node.id != post.root_node_id %}
+                                    <span class="badge bg-success fs-6">故事結局</span>
+                                {% endif %}
+
+                                {% if post.current_node.id != post.root_node_id %}
+                                <a class="btn btn-outline-secondary btn-sm ms-auto story-choice-btn"
+                                   data-to-node-id="{{ post.root_node_id }}"
+                                   href="{{ url_for('post_detail', post_id=post.id) }}">
+                                    ↺ 重新開始
                                 </a>
-                                {% endfor %}
+                                {% endif %}
                             </div>
-                            {% elif post.current_node.is_ending %}
-                            <p class="badge bg-success">故事結局</p>
-                            {% endif %}
                         </section>
                         {% endif %}
 
@@ -221,5 +236,76 @@
         </footer>
         <script src="{{ url_for('static', filename='comments.js') }}"></script>
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/js/bootstrap.bundle.min.js"></script>
+        <script>
+            (() => {
+                const storyBox = document.getElementById("interactive-story-box");
+                if (!storyBox) return;
+
+                const postId = storyBox.dataset.postId;
+                const rootNodeId = Number(storyBox.dataset.rootNodeId);
+                const mediaEl = document.getElementById("story-media");
+                const captionEl = document.getElementById("story-caption");
+                const controlsEl = document.getElementById("story-controls");
+
+                async function loadNode(nodeId) {
+                    const res = await fetch(`/api/posts/${postId}/nodes/${nodeId}`);
+                    if (!res.ok) return false;
+                    const node = await res.json();
+
+                    mediaEl.src = node.media_url;
+                    mediaEl.alt = node.caption || "";
+
+                    if (node.caption) {
+                        captionEl.textContent = node.caption;
+                        captionEl.classList.remove("d-none");
+                    } else {
+                        captionEl.textContent = "";
+                        captionEl.classList.add("d-none");
+                    }
+
+                    controlsEl.innerHTML = "";
+                    if (node.choices && node.choices.length > 0) {
+                        node.choices.forEach((choice) => {
+                            const btn = document.createElement("a");
+                            btn.className = "btn btn-primary story-choice-btn";
+                            btn.dataset.toNodeId = choice.to_node_id;
+                            btn.href = `/posts/${postId}?node_id=${choice.to_node_id}`;
+                            btn.textContent = choice.button_text;
+                            controlsEl.appendChild(btn);
+                        });
+                    } else if (node.is_ending && node.id !== rootNodeId) {
+                        const badge = document.createElement("span");
+                        badge.className = "badge bg-success fs-6";
+                        badge.textContent = "故事結局";
+                        controlsEl.appendChild(badge);
+                    }
+
+                    if (node.id !== rootNodeId) {
+                        const resetBtn = document.createElement("a");
+                        resetBtn.className = "btn btn-outline-secondary btn-sm ms-auto story-choice-btn";
+                        resetBtn.dataset.toNodeId = rootNodeId;
+                        resetBtn.href = `/posts/${postId}`;
+                        resetBtn.textContent = "↺ 重新開始";
+                        controlsEl.appendChild(resetBtn);
+                    }
+
+                    const nextUrl = node.id === rootNodeId
+                        ? `/posts/${postId}`
+                        : `/posts/${postId}?node_id=${node.id}`;
+                    window.history.replaceState({}, "", nextUrl);
+                    return true;
+                }
+
+                controlsEl.addEventListener("click", async (e) => {
+                    const btn = e.target.closest(".story-choice-btn");
+                    if (!btn) return;
+                    e.preventDefault();
+                    const targetNodeId = btn.dataset.toNodeId;
+                    if (targetNodeId) {
+                        await loadNode(targetNodeId);
+                    }
+                });
+            })();
+        </script>
     </body>
 </html>

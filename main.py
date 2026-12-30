@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import sqlite3
@@ -16,6 +17,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -54,6 +56,59 @@ def is_valid_media_url(value: str) -> bool:
         and not value.startswith("//")
         and "\\" not in value
     )
+
+
+def _validate_story_tree(node: Any, depth: int = 0) -> dict[str, Any]:
+    if not isinstance(node, dict):
+        raise ValueError("互動分支資料格式錯誤。")
+    if depth > 5:
+        raise ValueError("互動分支最多支援 5 層深度。")
+
+    media_url = str(node.get("media_url", "")).strip()
+    caption = str(node.get("caption", "")).strip()
+    if not media_url:
+        raise ValueError("互動分支的每個畫面都必須填寫圖片或 GIF 網址。")
+    if not is_valid_media_url(media_url):
+        raise ValueError("圖片網址僅接受 http(s) 網址或 /static、/assets 路徑。")
+
+    if depth > 0:
+        button_text = str(node.get("button_text", "")).strip()
+        if not button_text:
+            raise ValueError("每個分支都必須填寫按鈕文字。")
+        if len(button_text) > 60:
+            raise ValueError("按鈕文字不可超過 60 個字元。")
+    else:
+        button_text = ""
+
+    raw_children = node.get("children") or []
+    if not isinstance(raw_children, list) or len(raw_children) > 2:
+        raise ValueError("每個畫面最多只能設定 2 個分支按鈕（二元樹）。")
+
+    children = [_validate_story_tree(child, depth + 1) for child in raw_children]
+    return {
+        "button_text": button_text,
+        "media_url": media_url,
+        "caption": caption,
+        "children": children,
+    }
+
+
+def _save_story_tree(node: dict[str, Any]) -> int:
+    children = node["children"]
+    node_id = sql.create_story_node(
+        media_url=node["media_url"],
+        caption=node["caption"],
+        is_ending=(len(children) == 0),
+    )
+    for order, child in enumerate(children, start=1):
+        child_id = _save_story_tree(child)
+        sql.add_story_choice(
+            from_node_id=node_id,
+            button_text=child["button_text"],
+            to_node_id=child_id,
+            sort_order=order,
+        )
+    return node_id
 
 
 def render_bio_markdown(bio: str) -> str:
@@ -599,8 +654,94 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         flash("留言已刪除。", "success")
         return redirect(url_for("admin_dashboard"))
 
-    return app
+    @app.get("/api/posts/<int:post_id>/nodes/<int:node_id>")
+    def get_post_story_node(post_id: int, node_id: int):
+        post = sql.get_post_detail(post_id)
+        if post is None or post["root_node_id"] is None:
+            abort(404)
 
+        with closing(sql.get_db_connection()) as connection:
+            reachable = connection.execute(
+                """
+                WITH RECURSIVE reachable(node_id) AS (
+                    SELECT ?
+                    UNION
+                    SELECT choice.to_node_id
+                    FROM story_choices AS choice
+                    JOIN reachable ON choice.from_node_id = reachable.node_id
+                )
+                SELECT 1 FROM reachable WHERE node_id = ?
+                """,
+                (post["root_node_id"], node_id),
+            ).fetchone()
+        if reachable is None:
+            abort(404)
+
+        node = sql.get_node_with_choices(node_id)
+        if node is None:
+            abort(404)
+        node["root_node_id"] = post["root_node_id"]
+        return jsonify(node)
+
+    @app.route("/posts/new", methods=["GET", "POST"])
+    @login_required
+    def create_post():
+        if request.method == "POST":
+            title = request.form.get("title", "").strip()
+            content = request.form.get("content", "").strip()
+            tags = [
+                tag.strip()
+                for tag in request.form.get("tags", "").split(",")
+                if tag.strip()
+            ]
+            media_mode = request.form.get("media_mode", "single")
+            media_url = request.form.get("media_url", "").strip()
+            caption = request.form.get("caption", "").strip()
+            story_tree_raw = request.form.get("story_tree_json", "").strip()
+
+            if not title:
+                flash("請輸入文章標題。", "danger")
+            elif media_mode == "tree":
+                try:
+                    parsed_tree = json.loads(story_tree_raw)
+                    validated_tree = _validate_story_tree(parsed_tree)
+                except (json.JSONDecodeError, ValueError) as error:
+                    flash(str(error) if isinstance(error, ValueError) else "互動分支格式錯誤。", "danger")
+                else:
+                    root_node_id = _save_story_tree(validated_tree)
+                    post_id = sql.create_post(
+                        user_id=session["user_id"],
+                        title=title,
+                        content=content,
+                        tags=tags,
+                        root_node_id=root_node_id,
+                    )
+                    flash("互動式文章已發布。", "success")
+                    return redirect(url_for("post_detail", post_id=post_id))
+            elif media_url and not is_valid_media_url(media_url):
+                flash(
+                    "圖片網址僅接受 http(s) 網址或 /static、/assets 路徑。",
+                    "danger",
+                )
+            else:
+                root_node_id = (
+                    sql.create_story_node(media_url, caption, is_ending=True)
+                    if media_url
+                    else None
+                )
+                post_id = sql.create_post(
+                    user_id=session["user_id"],
+                    title=title,
+                    content=content,
+                    tags=tags,
+                    root_node_id=root_node_id,
+                )
+                flash("文章已發布。", "success")
+                return redirect(url_for("post_detail", post_id=post_id))
+
+        return render_template("post_form.html")
+    
+    return app
 
 app = create_app()
 

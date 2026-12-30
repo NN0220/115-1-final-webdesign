@@ -6,6 +6,19 @@
         <title>新增文章 - 哈巴姆特狗</title>
         <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
         <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+        <style>
+            .tree-node-card {
+                border-left: 4px solid #0d6efd;
+                background: #f8f9fa;
+            }
+            .tree-children {
+                margin-left: 1.5rem;
+                padding-left: 1rem;
+                border-left: 2px dashed #adb5bd;
+            }
+            .branch-badge-0 { background-color: #0d6efd; }
+            .branch-badge-1 { background-color: #198754; }
+        </style>
     </head>
     <body>
         <nav class="navbar navbar-dark bg-dark">
@@ -14,22 +27,24 @@
                 <a class="nav-link" href="{{ url_for('post_list') }}">返回文章列表</a>
             </div>
         </nav>
-        <main class="container py-5" style="max-width: 800px">
+        <main class="container py-5" style="max-width: 860px">
             {% with messages = get_flashed_messages(with_categories=true) %}
             {% for category, message in messages %}
             <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
             {% endfor %}
             {% endwith %}
             <h1 class="h2 mb-4">發布文章</h1>
-            <form method="post">
+            <form id="post-form" method="post">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <input type="hidden" id="story_tree_json" name="story_tree_json" value="" />
+
                 <div class="mb-3">
                     <label class="form-label" for="title">標題</label>
                     <input class="form-control" id="title" name="title" maxlength="200" required />
                 </div>
                 <div class="mb-3">
                     <label class="form-label" for="content">文章內容</label>
-                    <textarea class="form-control" id="content" name="content" rows="8"></textarea>
+                    <textarea class="form-control" id="content" name="content" rows="6"></textarea>
                 </div>
                 <div class="mb-3">
                     <label class="form-label" for="tags">標籤</label>
@@ -37,21 +52,209 @@
                            placeholder="以逗號分隔，例如：生活, 分享" />
                     <div class="form-text">標籤請用半形逗號分隔。</div>
                 </div>
-                <fieldset class="border rounded p-3 mb-3">
-                    <legend class="float-none w-auto px-2 fs-6">圖片或 GIF（選填）</legend>
-                    <div class="mb-3">
-                        <label class="form-label" for="media_url">圖片網址或網站內路徑</label>
-                        <input class="form-control" id="media_url" name="media_url"
-                               placeholder="https://... 或 /static/..." />
+
+                <fieldset class="border rounded p-3 mb-4">
+                    <legend class="float-none w-auto px-2 fs-6">圖片或互動式 GIF（選填）</legend>
+
+                    <!-- 模式切換 -->
+                    <div class="btn-group mb-3" role="group" aria-label="媒體模式選擇">
+                        <input type="radio" class="btn-check" name="media_mode" id="mode_single" value="single" checked>
+                        <label class="btn btn-outline-primary" for="mode_single">單張圖片 / GIF（或無圖片）</label>
+
+                        <input type="radio" class="btn-check" name="media_mode" id="mode_tree" value="tree">
+                        <label class="btn btn-outline-primary" for="mode_tree">互動式分支圖片 / GIF（二元樹）</label>
                     </div>
-                    <div>
-                        <label class="form-label" for="caption">圖片說明</label>
-                        <input class="form-control" id="caption" name="caption" />
+
+                    <!-- 模式 A：原本的單張圖片 -->
+                    <div id="single-media-section">
+                        <div class="mb-3">
+                            <label class="form-label" for="media_url">圖片網址或網站內路徑</label>
+                            <input class="form-control" id="media_url" name="media_url"
+                                   placeholder="https://... 或 /static/..." />
+                        </div>
+                        <div>
+                            <label class="form-label" for="caption">圖片說明</label>
+                            <input class="form-control" id="caption" name="caption" />
+                        </div>
+                    </div>
+
+                    <!-- 模式 B：二元樹互動分支編輯器 -->
+                    <div id="tree-media-section" class="d-none">
+                        <div class="alert alert-info py-2 small">
+                            每個畫面最多可設定 <strong>2 個按鈕分支（左分支 / 右分支）</strong>，點擊「＋ 新增分支」可繼續往下延伸下一層劇情；沒有子分支的畫面會自動成為「故事結局」。
+                        </div>
+                        <div id="tree-editor-root"></div>
                     </div>
                 </fieldset>
+
                 <button class="btn btn-primary" type="submit">發布文章</button>
                 <a class="btn btn-outline-secondary" href="{{ url_for('post_list') }}">取消</a>
             </form>
         </main>
+
+        <script>
+            (() => {
+                const modeSingle = document.getElementById("mode_single");
+                const modeTree = document.getElementById("mode_tree");
+                const singleSection = document.getElementById("single-media-section");
+                const treeSection = document.getElementById("tree-media-section");
+                const editorRoot = document.getElementById("tree-editor-root");
+                const treeJsonInput = document.getElementById("story_tree_json");
+                const postForm = document.getElementById("post-form");
+
+                // 二元樹資料結構（預設建立起點 + 兩個分支範例）
+                let treeData = {
+                    media_url: "",
+                    caption: "",
+                    children: [
+                        { button_text: "選項 A", media_url: "", caption: "", children: [] },
+                        { button_text: "選項 B", media_url: "", caption: "", children: [] }
+                    ]
+                };
+
+                function toggleMode() {
+                    const isTree = modeTree.checked;
+                    singleSection.classList.toggle("d-none", isTree);
+                    treeSection.classList.toggle("d-none", !isTree);
+                }
+
+                modeSingle.addEventListener("change", toggleMode);
+                modeTree.addEventListener("change", toggleMode);
+
+                function renderNode(node, parentArray, indexInParent, depth, branchLabel) {
+                    const card = document.createElement("div");
+                    card.className = "card tree-node-card p-3 mb-3";
+
+                    const header = document.createElement("div");
+                    header.className = "d-flex justify-content-between align-items-center mb-2";
+
+                    const titleWrap = document.createElement("div");
+                    if (depth === 0) {
+                        titleWrap.innerHTML = `<span class="badge bg-dark me-1">起點畫面</span> <strong>第一張顯示的圖片 / GIF</strong>`;
+                    } else {
+                        const badgeClass = indexInParent === 0 ? "branch-badge-0" : "branch-badge-1";
+                        const sideText = indexInParent === 0 ? "左分支" : "右分支";
+                        titleWrap.innerHTML = `<span class="badge ${badgeClass} me-1">第 ${depth} 層・${sideText}</span>`;
+                    }
+                    header.appendChild(titleWrap);
+
+                    // 非根節點允許刪除
+                    if (parentArray) {
+                        const delBtn = document.createElement("button");
+                        delBtn.type = "button";
+                        delBtn.className = "btn btn-sm btn-outline-danger";
+                        delBtn.textContent = "刪除此分支";
+                        delBtn.onclick = () => {
+                            parentArray.splice(indexInParent, 1);
+                            renderTree();
+                        };
+                        header.appendChild(delBtn);
+                    }
+                    card.appendChild(header);
+
+                    // 非根節點需要填寫「觸發此畫面的按鈕文字」
+                    if (depth > 0) {
+                        const btnGroup = document.createElement("div");
+                        btnGroup.className = "mb-2";
+                        btnGroup.innerHTML = `<label class="form-label small mb-1">按鈕文字（讀者點擊後進入此畫面）*</label>`;
+                        const btnInput = document.createElement("input");
+                        btnInput.type = "text";
+                        btnInput.className = "form-control form-control-sm";
+                        btnInput.placeholder = "例如：打開左邊的門";
+                        btnInput.maxLength = 60;
+                        btnInput.value = node.button_text || "";
+                        btnInput.oninput = (e) => { node.button_text = e.target.value; };
+                        btnGroup.appendChild(btnInput);
+                        card.appendChild(btnGroup);
+                    }
+
+                    // 圖片網址
+                    const urlGroup = document.createElement("div");
+                    urlGroup.className = "mb-2";
+                    urlGroup.innerHTML = `<label class="form-label small mb-1">圖片 / GIF 網址或網站內路徑 *</label>`;
+                    const urlInput = document.createElement("input");
+                    urlInput.type = "text";
+                    urlInput.className = "form-control form-control-sm";
+                    urlInput.placeholder = "https://... 或 /static/... 或 /assets/...";
+                    urlInput.value = node.media_url || "";
+                    urlInput.oninput = (e) => { node.media_url = e.target.value; };
+                    urlGroup.appendChild(urlInput);
+                    card.appendChild(urlGroup);
+
+                    // 圖片說明
+                    const capGroup = document.createElement("div");
+                    capGroup.className = "mb-2";
+                    capGroup.innerHTML = `<label class="form-label small mb-1">圖片說明（選填）</label>`;
+                    const capInput = document.createElement("input");
+                    capInput.type = "text";
+                    capInput.className = "form-control form-control-sm";
+                    capInput.placeholder = "這張圖的情境描述...";
+                    capInput.value = node.caption || "";
+                    capInput.oninput = (e) => { node.caption = e.target.value; };
+                    capGroup.appendChild(capInput);
+                    card.appendChild(capGroup);
+
+                    // 操作列：新增左/右子分支（最多 2 個，符合二元樹）
+                    const actionBar = document.createElement("div");
+                    actionBar.className = "d-flex align-items-center gap-2 mt-1";
+
+                    if (node.children.length < 2 && depth < 5) {
+                        const addBtn = document.createElement("button");
+                        addBtn.type = "button";
+                        addBtn.className = "btn btn-sm btn-outline-primary";
+                        addBtn.textContent = node.children.length === 0
+                            ? "＋ 新增分支按鈕（左）"
+                            : "＋ 新增第二個分支按鈕（右）";
+                        addBtn.onclick = () => {
+                            node.children.push({
+                                button_text: node.children.length === 0 ? "選項 A" : "選項 B",
+                                media_url: "",
+                                caption: "",
+                                children: []
+                            });
+                            renderTree();
+                        };
+                        actionBar.appendChild(addBtn);
+                    }
+
+                    if (node.children.length === 0) {
+                        const endTag = document.createElement("span");
+                        endTag.className = "badge bg-secondary";
+                        endTag.textContent = "目前為結局畫面";
+                        actionBar.appendChild(endTag);
+                    }
+                    card.appendChild(actionBar);
+
+                    // 遞迴渲染子節點
+                    if (node.children.length > 0) {
+                        const childrenWrap = document.createElement("div");
+                        childrenWrap.className = "tree-children mt-3";
+                        node.children.forEach((child, idx) => {
+                            childrenWrap.appendChild(
+                                renderNode(child, node.children, idx, depth + 1)
+                            );
+                        });
+                        card.appendChild(childrenWrap);
+                    }
+
+                    return card;
+                }
+
+                function renderTree() {
+                    editorRoot.innerHTML = "";
+                    editorRoot.appendChild(renderNode(treeData, null, 0, 0));
+                }
+
+                renderTree();
+
+                postForm.addEventListener("submit", (e) => {
+                    if (modeTree.checked) {
+                        treeJsonInput.value = JSON.stringify(treeData);
+                    } else {
+                        treeJsonInput.value = "";
+                    }
+                });
+            })();
+        </script>
     </body>
 </html>

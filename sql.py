@@ -8,6 +8,8 @@ from typing import Any, Generator
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+COMMENT_EMOJIS = ("👍", "❤️", "😂", "😮")
+REPORT_STATUSES = ("pending", "resolved", "dismissed")
 
 
 def get_database_path() -> Path:
@@ -94,7 +96,8 @@ def _get_comments_by_post(
         SELECT
             c.*,
             u.username AS commenter_name,
-            u.avatar_config AS commenter_avatar
+            u.avatar_config AS commenter_avatar,
+            u.avatar_url AS commenter_avatar_url
         FROM comments AS c
         JOIN users AS u ON c.user_id = u.id
         WHERE c.post_id = ?
@@ -102,10 +105,28 @@ def _get_comments_by_post(
         """,
         (post_id,),
     ).fetchall()
+    reaction_rows = connection.execute(
+        """
+        SELECT r.comment_id, r.emoji, COUNT(*) AS reaction_count
+        FROM comment_reactions AS r
+        JOIN comments AS c ON c.id = r.comment_id
+        WHERE c.post_id = ?
+        GROUP BY r.comment_id, r.emoji
+        ORDER BY r.emoji
+        """,
+        (post_id,),
+    ).fetchall()
+    reactions_by_comment: dict[int, list[dict[str, Any]]] = {}
+    for reaction in reaction_rows:
+        reactions_by_comment.setdefault(reaction["comment_id"], []).append(
+            {"emoji": reaction["emoji"], "count": reaction["reaction_count"]}
+        )
+
     comments = []
     for row in rows:
         comment = dict(row)
         comment["commenter_avatar"] = _decode_json(comment["commenter_avatar"])
+        comment["reactions"] = reactions_by_comment.get(comment["id"], [])
         comments.append(comment)
     return comments
 
@@ -124,6 +145,9 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'banned')),
                 avatar_config TEXT NOT NULL DEFAULT '{}',
+                bio TEXT NOT NULL DEFAULT ''
+                    CHECK (length(bio) <= 100),
+                avatar_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -178,6 +202,51 @@ def init_db() -> None:
                     REFERENCES comments(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS comment_reactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                comment_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                emoji TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (comment_id, user_id, emoji),
+                FOREIGN KEY (comment_id)
+                    REFERENCES comments(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS comment_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                comment_id INTEGER NOT NULL,
+                reporter_id INTEGER NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'resolved', 'dismissed')),
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                UNIQUE (comment_id, reporter_id),
+                FOREIGN KEY (comment_id)
+                    REFERENCES comments(id) ON DELETE CASCADE,
+                FOREIGN KEY (reporter_id)
+                    REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS post_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_id INTEGER NOT NULL,
+                reporter_id INTEGER NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'resolved', 'dismissed')),
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                UNIQUE (post_id, reporter_id),
+                FOREIGN KEY (post_id)
+                    REFERENCES posts(id) ON DELETE CASCADE,
+                FOREIGN KEY (reporter_id)
+                    REFERENCES users(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_posts_created_at
                 ON posts(created_at DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_posts_user_id ON posts(user_id);
@@ -185,8 +254,28 @@ def init_db() -> None:
                 ON comments(post_id, created_at, id);
             CREATE INDEX IF NOT EXISTS idx_story_choices_from_node
                 ON story_choices(from_node_id, sort_order, id);
+            CREATE INDEX IF NOT EXISTS idx_comment_reports_status
+                ON comment_reports(status, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_post_reports_status
+                ON post_reports(status, created_at DESC);
             """
         )
+        user_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "bio" not in user_columns:
+            connection.execute(
+                """
+                ALTER TABLE users
+                ADD COLUMN bio TEXT NOT NULL DEFAULT ''
+                    CHECK (length(bio) <= 100)
+                """
+            )
+        if "avatar_url" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"
+            )
 
 
 def create_user(
@@ -237,6 +326,18 @@ def update_avatar(user_id: int, avatar_config: dict[str, Any]) -> bool:
         cursor = connection.execute(
             "UPDATE users SET avatar_config = ? WHERE id = ?",
             (json.dumps(avatar_config, ensure_ascii=False), user_id),
+        )
+        return cursor.rowcount > 0
+
+
+def update_user_profile(user_id: int, bio: str, avatar_url: str) -> bool:
+    if len(bio) > 100:
+        raise ValueError("bio must be 100 characters or fewer")
+
+    with _connection() as connection:
+        cursor = connection.execute(
+            "UPDATE users SET bio = ?, avatar_url = ? WHERE id = ?",
+            (bio, avatar_url, user_id),
         )
         return cursor.rowcount > 0
 
@@ -330,6 +431,7 @@ def get_all_posts(
             p.*,
             u.username AS author_name,
             u.avatar_config AS author_avatar,
+            u.avatar_url AS author_avatar_url,
             n.media_url AS cover_media_url
         FROM posts AS p
         JOIN users AS u ON p.user_id = u.id
@@ -362,7 +464,8 @@ def get_post_detail(
         SELECT
             p.*,
             u.username AS author_name,
-            u.avatar_config AS author_avatar
+            u.avatar_config AS author_avatar,
+            u.avatar_url AS author_avatar_url
         FROM posts AS p
         JOIN users AS u ON p.user_id = u.id
         WHERE p.id = ?
@@ -409,6 +512,24 @@ def add_comment(
             ).fetchone()
             if parent is None or parent["post_id"] != post_id:
                 raise ValueError("parent_id must refer to a comment on the same post")
+            parent_depth = connection.execute(
+                """
+                WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+                    SELECT id, parent_id, 1
+                    FROM comments
+                    WHERE id = ? AND post_id = ?
+                    UNION ALL
+                    SELECT parent.id, parent.parent_id, ancestors.depth + 1
+                    FROM comments AS parent
+                    JOIN ancestors ON parent.id = ancestors.parent_id
+                    WHERE ancestors.depth < 3
+                )
+                SELECT COALESCE(MAX(depth), 0) FROM ancestors
+                """,
+                (parent_id, post_id),
+            ).fetchone()[0]
+            if parent_depth >= 3:
+                raise ValueError("comment replies can be nested to three levels at most")
 
         cursor = connection.execute(
             """
@@ -447,6 +568,207 @@ def delete_comment(comment_id: int) -> bool:
     with _connection() as connection:
         cursor = connection.execute(
             "DELETE FROM comments WHERE id = ?", (comment_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def toggle_comment_reaction(
+    post_id: int, comment_id: int, user_id: int, emoji: str
+) -> bool:
+    """Toggle one user's emoji reaction; return True when the reaction is added."""
+    if emoji not in COMMENT_EMOJIS:
+        raise ValueError("unsupported reaction emoji")
+
+    with _connection() as connection:
+        comment = connection.execute(
+            "SELECT id FROM comments WHERE id = ? AND post_id = ?",
+            (comment_id, post_id),
+        ).fetchone()
+        if comment is None:
+            raise ValueError("comment does not exist on this post")
+
+        existing = connection.execute(
+            """
+            SELECT id FROM comment_reactions
+            WHERE comment_id = ? AND user_id = ? AND emoji = ?
+            """,
+            (comment_id, user_id, emoji),
+        ).fetchone()
+        if existing is not None:
+            connection.execute(
+                "DELETE FROM comment_reactions WHERE id = ?", (existing["id"],)
+            )
+            return False
+
+        connection.execute(
+            """
+            INSERT INTO comment_reactions (comment_id, user_id, emoji, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (comment_id, user_id, emoji, _now()),
+        )
+        return True
+
+
+def create_comment_report(
+    post_id: int, comment_id: int, reporter_id: int, reason: str = ""
+) -> int:
+    """Create one report per user/comment pair and return its ID."""
+    reason = reason.strip()
+    if len(reason) > 500:
+        raise ValueError("report reason must be 500 characters or fewer")
+
+    with _connection() as connection:
+        comment = connection.execute(
+            "SELECT user_id FROM comments WHERE id = ? AND post_id = ?",
+            (comment_id, post_id),
+        ).fetchone()
+        if comment is None:
+            raise LookupError("comment does not exist on this post")
+        if comment["user_id"] == reporter_id:
+            raise ValueError("you cannot report your own comment")
+
+        existing = connection.execute(
+            """
+            SELECT id FROM comment_reports
+            WHERE comment_id = ? AND reporter_id = ?
+            """,
+            (comment_id, reporter_id),
+        ).fetchone()
+        if existing is not None:
+            raise ValueError("you have already reported this comment")
+
+        cursor = connection.execute(
+            """
+            INSERT INTO comment_reports
+                (comment_id, reporter_id, reason, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (comment_id, reporter_id, reason, _now()),
+        )
+        return cursor.lastrowid
+
+
+def create_post_report(post_id: int, reporter_id: int, reason: str = "") -> int:
+    """Create one report per user/post pair and return its ID."""
+    reason = reason.strip()
+    if len(reason) > 500:
+        raise ValueError("report reason must be 500 characters or fewer")
+
+    with _connection() as connection:
+        post = connection.execute(
+            "SELECT user_id, status FROM posts WHERE id = ?", (post_id,)
+        ).fetchone()
+        if post is None or post["status"] != "published":
+            raise LookupError("post does not exist")
+        if post["user_id"] == reporter_id:
+            raise ValueError("you cannot report your own post")
+
+        existing = connection.execute(
+            """
+            SELECT id FROM post_reports
+            WHERE post_id = ? AND reporter_id = ?
+            """,
+            (post_id, reporter_id),
+        ).fetchone()
+        if existing is not None:
+            raise ValueError("you have already reported this post")
+
+        cursor = connection.execute(
+            """
+            INSERT INTO post_reports
+                (post_id, reporter_id, reason, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (post_id, reporter_id, reason, _now()),
+        )
+        return cursor.lastrowid
+
+
+def get_all_reports(status: str | None = None) -> list[dict[str, Any]]:
+    """Get comment and post reports for admin review."""
+    if status is not None and status not in REPORT_STATUSES:
+        raise ValueError(f"status must be one of {REPORT_STATUSES}")
+
+    query = """
+        SELECT *
+        FROM (
+            SELECT
+                r.id,
+                'comment' AS report_type,
+                c.id AS target_id,
+                r.reporter_id,
+                r.reason,
+                r.status,
+                r.created_at,
+                r.reviewed_at,
+                reporter.username AS reporter_name,
+                commenter.username AS target_author_name,
+                p.id AS post_id,
+                p.title AS post_title,
+                c.content AS reported_content
+            FROM comment_reports AS r
+            JOIN comments AS c ON c.id = r.comment_id
+            JOIN users AS reporter ON reporter.id = r.reporter_id
+            JOIN users AS commenter ON commenter.id = c.user_id
+            JOIN posts AS p ON p.id = c.post_id
+
+            UNION ALL
+
+            SELECT
+                r.id,
+                'post' AS report_type,
+                p.id AS target_id,
+                r.reporter_id,
+                r.reason,
+                r.status,
+                r.created_at,
+                r.reviewed_at,
+                reporter.username AS reporter_name,
+                author.username AS target_author_name,
+                p.id AS post_id,
+                p.title AS post_title,
+                p.content AS reported_content
+            FROM post_reports AS r
+            JOIN posts AS p ON p.id = r.post_id
+            JOIN users AS reporter ON reporter.id = r.reporter_id
+            JOIN users AS author ON author.id = p.user_id
+        ) AS all_reports
+    """
+    if status is not None:
+        query += " WHERE status = ?"
+        parameters = (status,)
+    else:
+        parameters = ()
+    query += " ORDER BY created_at DESC, report_type ASC, id DESC"
+
+    with _connection() as connection:
+        rows = connection.execute(query, parameters).fetchall()
+        return [dict(row) for row in rows]
+
+
+def update_report_status(
+    report_id: int, status: str, report_type: str = "comment"
+) -> bool:
+    """Mark a report pending, resolved, or dismissed."""
+    if status not in REPORT_STATUSES:
+        raise ValueError(f"status must be one of {REPORT_STATUSES}")
+    report_table = {
+        "comment": "comment_reports",
+        "post": "post_reports",
+    }.get(report_type)
+    if report_table is None:
+        raise ValueError("report_type must be 'comment' or 'post'")
+
+    reviewed_at = None if status == "pending" else _now()
+    with _connection() as connection:
+        cursor = connection.execute(
+            f"""
+            UPDATE {report_table}
+            SET status = ?, reviewed_at = ?
+            WHERE id = ?
+            """,
+            (status, reviewed_at, report_id),
         )
         return cursor.rowcount > 0
 

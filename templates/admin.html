@@ -12,7 +12,12 @@
             <div class="container">
                 <a class="navbar-brand" href="{{ url_for('home') }}">哈巴姆特狗管理後台</a>
                 <div class="navbar-nav flex-row gap-3">
+                    <a class="nav-link" href="{{ url_for('account_management') }}">帳號管理</a>
                     <a class="nav-link" href="{{ url_for('post_list') }}">前台文章</a>
+                    <a class="nav-link" href="{{ url_for('admin_reports') }}">
+                        檢舉管理
+                        {% if pending_report_count %}<span class="badge bg-danger">{{ pending_report_count }}</span>{% endif %}
+                    </a>
                     <form method="post" action="{{ url_for('logout') }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                         <button class="nav-link btn btn-link" type="submit">登出</button>

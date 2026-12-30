@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>{{ user.username }} - 哈巴姆特狗</title>
+        <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
+        <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+    </head>
+    <body>
+        <nav class="navbar navbar-dark bg-dark">
+            <div class="container">
+                <a class="navbar-brand" href="{{ url_for('home') }}">哈巴姆特狗</a>
+                <div class="navbar-nav flex-row gap-3">
+                    <a class="nav-link" href="{{ url_for('post_list') }}">瀏覽文章</a>
+                    {% if current_user %}
+                    <a class="nav-link" href="{{ url_for('account_management') }}">帳號管理</a>
+                    {% else %}
+                    <a class="nav-link" href="{{ url_for('login') }}">登入</a>
+                    {% endif %}
+                </div>
+            </div>
+        </nav>
+        <main class="container py-5" style="max-width: 760px">
+            <section class="card">
+                <div class="card-body text-center p-4">
+                    <img class="rounded-circle border mb-3"
+                         src="{{ user.avatar_url or url_for('static', filename='placeholder_black.png') }}"
+                         alt="{{ user.username }} 的頭貼"
+                         width="160" height="160" style="object-fit: cover" />
+                    <h1 class="h2">{{ user.username }}</h1>
+                    <div class="text-start mt-4" style="overflow-wrap: anywhere">
+                        {% if bio_html %}
+                        {{ bio_html|safe }}
+                        {% else %}
+                        <p class="text-muted">這位使用者尚未填寫自介。</p>
+                        {% endif %}
+                    </div>
+                    {% if is_own_profile %}
+                    <a class="btn btn-primary mt-3"
+                       href="{{ url_for('account_management') }}">編輯個人資料</a>
+                    {% endif %}
+                </div>
+            </section>
+        </main>
+    </body>
+</html>

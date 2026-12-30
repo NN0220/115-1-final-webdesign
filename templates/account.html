@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>帳號管理 - 哈巴姆特狗</title>
+        <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
+        <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+    </head>
+    <body>
+        <nav class="navbar navbar-dark bg-dark">
+            <div class="container">
+                <a class="navbar-brand" href="{{ url_for('home') }}">哈巴姆特狗</a>
+                <div class="navbar-nav flex-row gap-3">
+                    <a class="nav-link" href="{{ url_for('post_list') }}">瀏覽文章</a>
+                    <a class="nav-link" href="{{ url_for('user_profile', username=user.username) }}">公開個人頁</a>
+                    <form method="post" action="{{ url_for('logout') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                        <button class="nav-link btn btn-link" type="submit">登出</button>
+                    </form>
+                </div>
+            </div>
+        </nav>
+        <main class="container py-5" style="max-width: 760px">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+            {% endwith %}
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+                <div>
+                    <h1 class="h2 mb-1">個人帳號管理</h1>
+                    <p class="text-muted mb-0">目前帳號：{{ user.username }}</p>
+                </div>
+                {% if user.role == 'admin' %}
+                <a class="btn btn-warning" href="{{ url_for('admin_dashboard') }}">進入管理員後台</a>
+                {% endif %}
+            </div>
+
+            <section class="card mb-4">
+                <div class="card-body">
+                    <h2 class="h5">目前頭貼</h2>
+                    <img class="rounded-circle border mb-3"
+                         src="{{ user.avatar_url or url_for('static', filename='placeholder_black.png') }}"
+                         alt="{{ user.username }} 的頭貼"
+                         width="128" height="128" style="object-fit: cover" />
+                    {% if user.avatar_url %}
+                    <p class="small text-muted text-break">{{ user.avatar_url }}</p>
+                    {% endif %}
+                </div>
+            </section>
+
+            <form class="card" method="post" enctype="multipart/form-data">
+                <div class="card-body">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                    <div class="mb-4">
+                        <label class="form-label fw-bold" for="bio">個人自介（最多 100 字，支援 Markdown）</label>
+                        <textarea class="form-control" id="bio" name="bio" rows="5"
+                                  maxlength="100">{{ bio_value }}</textarea>
+                        <div class="form-text">可使用粗體、斜體、連結、清單與行內程式碼；HTML 會經過安全過濾。</div>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-bold" for="avatar">上傳新頭貼</label>
+                        <input class="form-control" id="avatar" name="avatar" type="file"
+                               accept="image/png,image/jpeg,image/gif,image/webp" />
+                        <div class="form-text">支援 PNG、JPG、GIF、WEBP，檔案上限 5 MB，會上傳至 Cloudflare R2。</div>
+                    </div>
+                    <button class="btn btn-primary" type="submit">儲存個人資料</button>
+                </div>
+            </form>
+
+            <section class="mt-4">
+                <h2 class="h5">自介預覽</h2>
+                <div class="border rounded bg-light p-3">{{ bio_preview|safe }}</div>
+            </section>
+        </main>
+    </body>
+</html>

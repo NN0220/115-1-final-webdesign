@@ -1,0 +1,25 @@
+.user-profile-link {
+    align-items: center;
+    color: #245c91;
+    display: inline-flex;
+    gap: 0.45rem;
+    text-decoration: none;
+}
+
+.user-profile-link:hover,
+.user-profile-link:focus-visible {
+    color: #153d64;
+    text-decoration: underline;
+}
+
+.user-avatar {
+    flex: 0 0 auto;
+    height: 2rem;
+    object-fit: cover;
+    width: 2rem;
+}
+
+.comment-heading .user-avatar {
+    height: 1.8rem;
+    width: 1.8rem;
+}

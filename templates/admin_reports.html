@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>檢舉管理 - 哈巴姆特狗</title>
+        <link rel="icon" href="{{ url_for('static', filename='logo.ico') }}" />
+        <link href="{{ url_for('style_file', filename='styles.css') }}" rel="stylesheet" />
+    </head>
+    <body>
+        <nav class="navbar navbar-dark bg-dark">
+            <div class="container">
+                <a class="navbar-brand" href="{{ url_for('admin_dashboard') }}">管理後台</a>
+                <div class="navbar-nav flex-row gap-3">
+                    <a class="nav-link" href="{{ url_for('account_management') }}">帳號管理</a>
+                    <a class="nav-link" href="{{ url_for('admin_dashboard') }}">總覽</a>
+                    <a class="nav-link" href="{{ url_for('post_list') }}">前台文章</a>
+                </div>
+            </div>
+        </nav>
+        <main class="container py-5">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+            {% endwith %}
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+                <h1 class="h2 mb-0">檢舉管理</h1>
+                <form method="get" action="{{ url_for('admin_reports') }}">
+                    <label class="visually-hidden" for="report-status">檢舉狀態</label>
+                    <select class="form-select" id="report-status" name="status" onchange="this.form.submit()">
+                        {% for status in report_statuses %}
+                        <option value="{{ status }}" {% if status == selected_status %}selected{% endif %}>
+                            {% if status == 'pending' %}待處理{% elif status == 'resolved' %}已處理{% else %}不成立{% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </form>
+            </div>
+
+            {% for report in reports %}
+            <article class="card mb-3">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+                        <div>
+                            <strong>檢舉者：{{ report.reporter_name }}</strong>
+                            <span class="text-muted">・{{ report.created_at }}</span>
+                        </div>
+                        <span class="badge {% if report.status == 'pending' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+                            {% if report.status == 'pending' %}待處理{% elif report.status == 'resolved' %}已處理{% else %}不成立{% endif %}
+                        </span>
+                    </div>
+                    <p class="mb-2">
+                        {% if report.report_type == 'post' %}被檢舉貼文：{% else %}所在文章：{% endif %}
+                        <a href="{{ url_for('post_detail', post_id=report.post_id) }}">
+                            {{ report.post_title }}
+                        </a>
+                    </p>
+                    <div class="border rounded bg-light p-3 mb-2">
+                        <strong>
+                            {% if report.report_type == 'post' %}貼文{% else %}{{ report.target_author_name }} 的留言{% endif %}
+                            <span class="badge bg-info text-dark">
+                                {% if report.report_type == 'post' %}貼文檢舉{% else %}留言檢舉{% endif %}
+                            </span>
+                        </strong>
+                        <p class="mb-0 mt-1" style="white-space: pre-wrap">{{ report.reported_content }}</p>
+                    </div>
+                    <p class="text-muted mb-3">
+                        檢舉原因：{{ report.reason or '未填寫' }}
+                    </p>
+                    <div class="d-flex gap-2">
+                        {% if report.status != 'resolved' %}
+                        <form method="post" action="{{ url_for('change_report_status', report_id=report.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                            <input type="hidden" name="report_type" value="{{ report.report_type }}" />
+                            <input type="hidden" name="status" value="resolved" />
+                            <button class="btn btn-sm btn-success" type="submit">標記已處理</button>
+                        </form>
+                        {% endif %}
+                        {% if report.status != 'dismissed' %}
+                        <form method="post" action="{{ url_for('change_report_status', report_id=report.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                            <input type="hidden" name="report_type" value="{{ report.report_type }}" />
+                            <input type="hidden" name="status" value="dismissed" />
+                            <button class="btn btn-sm btn-outline-secondary" type="submit">標記不成立</button>
+                        </form>
+                        {% endif %}
+                        {% if report.status != 'pending' %}
+                        <form method="post" action="{{ url_for('change_report_status', report_id=report.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                            <input type="hidden" name="report_type" value="{{ report.report_type }}" />
+                            <input type="hidden" name="status" value="pending" />
+                            <button class="btn btn-sm btn-outline-warning" type="submit">重新開啟</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </div>
+            </article>
+            {% else %}
+            <div class="alert alert-light border">這個狀態目前沒有檢舉案件。</div>
+            {% endfor %}
+        </main>
+    </body>
+</html>

@@ -26,10 +26,7 @@
                         <li class="nav-item"><a class="nav-link" href="{{ url_for('post_list') }}">瀏覽文章</a></li>
                         {% if current_user %}
                         <li class="nav-item"><a class="nav-link" href="{{ url_for('create_post') }}">發文</a></li>
-                        {% if current_user.role == 'admin' %}
-                        <li class="nav-item"><a class="nav-link" href="{{ url_for('admin_dashboard') }}">管理後台</a></li>
-                        {% endif %}
-                        <li class="nav-item"><span class="nav-link">{{ current_user.username }}</span></li>
+                        <li class="nav-item"><a class="nav-link" href="{{ url_for('account_management') }}">帳號管理</a></li>
                         <li class="nav-item">
                             <form method="post" action="{{ url_for('logout') }}">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />

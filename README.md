@@ -21,7 +21,7 @@ python sql.py
 - User actions:
     發表互動式文章與觀影
 - Admin actions:
-    後臺觀測熱度與省核貼文
+    後臺觀測熱度與審核貼文
 
 2. template selection
     - 使用者端:
